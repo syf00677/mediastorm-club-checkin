@@ -183,9 +183,36 @@ def test_main_calls_do_checkin(monkeypatch):
     monkeypatch.setenv("ACCESS_TOKEN", " tok ")
     monkeypatch.setenv("SESSION_ID", "sid")
     monkeypatch.delenv("CHECKIN_ID", raising=False)
-    with patch("checkin.do_checkin") as mock_checkin:
+    with patch("checkin.do_checkin", return_value={"result": "签到成功", "newly_signed": True, "points": 1}) as mock_checkin:
         checkin.main([])
-    mock_checkin.assert_called_once_with("tok", "sid", checkin_id=None, check_only=False)
+    mock_checkin.assert_called_once_with(
+        "tok", "sid", checkin_id=None, check_only=False, force_notify=False
+    )
+
+
+def test_main_status_forces_notify(monkeypatch, capsys):
+    monkeypatch.setenv("ACCESS_TOKEN", "tok")
+    monkeypatch.setenv("SESSION_ID", "sid")
+    monkeypatch.delenv("CHECKIN_ID", raising=False)
+    outcome = {"result": "今日已签到，无需重复签到", "newly_signed": False, "points": 777}
+    with patch("checkin.do_checkin", return_value=outcome) as mock_checkin:
+        checkin.main(["--status"])
+    assert mock_checkin.call_args.kwargs["force_notify"] is True
+    out = capsys.readouterr().out
+    assert "今日签到状态: 今日已签到" in out
+    assert "当前剩余积分总值: 777" in out
+
+
+def test_do_checkin_returns_outcome_and_force_notify(monkeypatch):
+    monkeypatch.setenv("MAIL_NOTIFY_MODE", "new")
+    fake_get, _ = routed_get(checkin_body={"code": 1000030071, "msg": "已达最大参与次数"})
+    with patch("checkin._session.get", side_effect=fake_get), \
+            patch("checkin.send_email", return_value=True) as mock_send:
+        outcome = checkin.do_checkin("token", "sid", force_notify=True)
+    assert outcome == {
+        "result": "今日已签到，无需重复签到", "newly_signed": False, "points": 123
+    }
+    mock_send.assert_called_once()  # mode=new 本来不发已签到邮件，force 时必发
 
 
 def test_send_email_skips_when_not_configured(monkeypatch):
