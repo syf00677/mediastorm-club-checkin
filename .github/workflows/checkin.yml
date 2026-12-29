@@ -2,27 +2,38 @@ name: Daily Check-in
 
 on:
   schedule:
-    - cron: '0 1 * * *'
+    # 北京时间 06:00 / 12:00 / 18:00（GitHub 定时用 UTC 时间，且可能延迟）
+    - cron: '0 22 * * *'
+    - cron: '0 4 * * *'
+    - cron: '0 10 * * *'
   workflow_dispatch:
+
+concurrency:
+  group: daily-checkin
+  cancel-in-progress: false
 
 jobs:
   checkin:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-
       - name: Install dependencies
         run: pip install .
-
       - name: Run check-in
         run: python checkin.py
         env:
           ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
           SESSION_ID: ${{ secrets.SESSION_ID }}
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          MAIL_NOTIFY_MODE: new
 
   workflow-keepalive:
     if: github.event_name == 'schedule'
