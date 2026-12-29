@@ -10,6 +10,8 @@
 - 网络/5xx 自动重试；非 JSON 返回（被风控拦截等）给出明确提示。
 - 签到后顺带查询当前积分；结果写入 GitHub Actions Summary。
 - 支持 --check 只验证凭证和活动状态，不真正签到。
+- 支持 --status 查询今日签到状态（未签到则补签），并强制发邮件汇报积分余额；
+  command_poll.py 用它实现邮件指令「/check 影视飓风」。
 """
 import argparse
 import json
@@ -235,10 +237,13 @@ def send_email(subject: str, body: str) -> bool:
         return False
 
 
-def notify_result(result: str, newly_signed: bool, points=None) -> None:
-    """按 MAIL_NOTIFY_MODE 发结果邮件：always=每次都发，new=只在真正签到时发。"""
+def notify_result(result: str, newly_signed: bool, points=None, force: bool = False) -> None:
+    """按 MAIL_NOTIFY_MODE 发结果邮件：always=每次都发，new=只在真正签到时发。
+
+    force=True 时忽略模式限制必发（--status 主动查询时用）。
+    """
     mode = (clean_credential(os.environ.get("MAIL_NOTIFY_MODE")) or "always").lower()
-    if mode == "off" or (mode == "new" and not newly_signed):
+    if not force and (mode == "off" or (mode == "new" and not newly_signed)):
         return
     lines = [
         "影视飓风 Club 自动签到结果",
@@ -269,7 +274,10 @@ def do_checkin(
     sid: str,
     checkin_id: str | None = None,
     check_only: bool = False,
-) -> None:
+    notify: bool = True,
+    force_notify: bool = False,
+) -> dict:
+    """执行签到（已签到则跳过），返回 {result, newly_signed, points}。"""
     access_token = clean_credential(access_token)
     sid = clean_credential(sid)
     if not access_token or not sid:
@@ -284,7 +292,7 @@ def do_checkin(
     if check_only:
         print(f"凭证有效，签到活动 ID: {resolved_id}（--check 模式，未真正签到）")
         _write_summary("凭证验证通过（未签到）")
-        return
+        return {"result": "凭证有效（未签到）", "newly_signed": False, "points": None}
 
     body = _request_json(CHECKIN_URL, access_token, sid, {"checkinId": resolved_id})
     code = _normalize_code(body)
@@ -295,8 +303,10 @@ def do_checkin(
         print("今日已签到，跳过")
         _write_summary("今日已签到")
         points = fetch_points(access_token, sid)
-        notify_result("今日已签到，无需重复签到", newly_signed=False, points=points)
-        return
+        result = "今日已签到，无需重复签到"
+        if notify:
+            notify_result(result, newly_signed=False, points=points, force=force_notify)
+        return {"result": result, "newly_signed": False, "points": points}
 
     _raise_if_auth_error(body)
 
@@ -318,7 +328,9 @@ def do_checkin(
         result = "签到成功"
     _write_summary(result)
     points = fetch_points(access_token, sid)
-    notify_result(result, newly_signed=True, points=points)
+    if notify:
+        notify_result(result, newly_signed=True, points=points, force=force_notify)
+    return {"result": result, "newly_signed": True, "points": points}
 
 
 def _load_env(env_file: str = "") -> None:
@@ -341,6 +353,11 @@ _load_env()
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="影视飓风 Club 自动签到")
     parser.add_argument("--check", action="store_true", help="只验证凭证和活动状态，不真正签到")
+    parser.add_argument(
+        "--status",
+        action="store_true",
+        help="查询今日签到状态（未签到则补签），并强制发邮件汇报积分余额",
+    )
     args = parser.parse_args(argv)
 
     access_token = clean_credential(os.environ.get("ACCESS_TOKEN"))
@@ -351,7 +368,17 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(EXIT_CREDENTIAL)
     checkin_id = clean_credential(os.environ.get("CHECKIN_ID")) or None
     try:
-        do_checkin(access_token, sid, checkin_id=checkin_id, check_only=args.check)
+        outcome = do_checkin(
+            access_token,
+            sid,
+            checkin_id=checkin_id,
+            check_only=args.check and not args.status,
+            force_notify=args.status,
+        )
+        if args.status:
+            points = outcome["points"]
+            print(f"今日签到状态: {outcome['result']}")
+            print(f"当前剩余积分总值: {points if points is not None else '未获取到'}")
     except CheckinError as e:
         print(f"错误: {e}")
         _write_summary(f"失败：{e}")
