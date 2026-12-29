@@ -15,12 +15,19 @@ ROOT = Path(__file__).resolve().parent
 
 
 def parse_credentials(text: str) -> tuple[str, str]:
-    """从抓包文本中提取 access_token 和 sid。"""
-    token_match = re.search(r"access_token=([0-9a-fA-F]+)", text)
-    sid_match = re.search(r'"sid"\s*:\s*"([^"]+)"', text)
+    """从抓包文本中提取 access_token 和 sid。
+
+    兼容 URL 编码过的抓包文本、单引号 JSON，以及包含非十六进制字符的 token
+    （原版只匹配 [0-9a-fA-F]，token 含其他字符时会被截断导致验证失败）。
+    """
+    from urllib.parse import unquote
+
+    decoded = unquote(text)
+    token_match = re.search(r"access_token=([A-Za-z0-9._~+\-]+)", decoded)
+    sid_match = re.search(r"""["']sid["']\s*:\s*["']([^"']+)["']""", decoded)
     if not token_match or not sid_match:
         raise ValueError("未能从输入中提取 access_token 或 sid")
-    return token_match.group(1), sid_match.group(1)
+    return token_match.group(1).rstrip("."), sid_match.group(1)
 
 
 def write_env(token: str, sid: str, path: str = str(ROOT / ".env")) -> None:
