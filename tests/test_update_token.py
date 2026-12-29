@@ -144,3 +144,17 @@ def test_verify_overrides_env_and_reports_exit_code(monkeypatch):
     assert seen["cmd"][1].endswith("checkin.py")
     assert seen["env"]["ACCESS_TOKEN"] == "tok123"
     assert seen["env"]["SESSION_ID"] == "sid456"
+
+
+def test_parse_credentials_non_hex_token_not_truncated():
+    text = "...access_token=abcXYZ123._-token&app_id=wx\nExtra-Data: {'sid': 'YZabc123'}"
+    token, sid = update_token.parse_credentials(text)
+    assert token == "abcXYZ123._-token"
+    assert sid == "YZabc123"
+
+
+def test_parse_credentials_url_encoded():
+    text = "access_token=abc%2B123&x=1 Extra-Data%3A+%7B%22sid%22%3A%22YZabc%22%7D"
+    token, sid = update_token.parse_credentials(text)
+    assert token == "abc+123"
+    assert sid == "YZabc"
