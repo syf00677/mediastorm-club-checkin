@@ -21,9 +21,10 @@ def test_is_command_rejects_report_mail_and_unrelated():
         "me@qq.com", "【影视飓风 Club】今日签到状态：已签到", ALLOWED
     )
     assert not command_poll.is_command("me@qq.com", "普通邮件", ALLOWED)
-    # 主题只写 /check、全角斜杠也认
-    assert command_poll.is_command("me@qq.com", "/check", ALLOWED)
+    # 全角斜杠也认；但 /check 小黑盒 是其他指令，不能误触发
     assert command_poll.is_command("me@qq.com", "／check 影视飓风", ALLOWED)
+    assert not command_poll.is_command("me@qq.com", "/check 小黑盒", ALLOWED)
+    assert not command_poll.is_command("me@qq.com", "/check", ALLOWED)
 
 
 def test_build_status_email_already_signed():
