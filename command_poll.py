@@ -61,8 +61,8 @@ def is_command(from_header: str | None, subject: str | None, allowed: set[str]) 
     # 脚本自己发的汇报邮件主题以【影视飓风 Club】开头，绝不能当指令，避免死循环。
     if text.startswith("【影视飓风 Club】"):
         return False
-    lowered = text.lower()
-    return "/check" in lowered and ("影视飓风" in text or "飓风" in text or "checkin" in lowered)
+    lowered = text.lower().replace("／", "/")
+    return "/check" in lowered
 
 
 def _is_recent(date_header: str | None) -> bool:
@@ -121,6 +121,8 @@ def find_command_ids(imap: imaplib.IMAP4_SSL, allowed: set[str]) -> list[bytes]:
         return []
     ids = data[0].split()[-SCAN_LIMIT:]
     commands = []
+    from_self = 0
+    subject_match = 0
     for msg_id in ids:
         status, fetched = imap.fetch(
             msg_id, "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])"
@@ -133,13 +135,23 @@ def find_command_ids(imap: imaplib.IMAP4_SSL, allowed: set[str]) -> list[bytes]:
             if isinstance(item, tuple):
                 flags += item[0] or b""
                 header_bytes += item[1] or b""
+        headers = email.message_from_bytes(header_bytes)
+        sender = parseaddr(headers.get("From") or "")[1].strip().lower()
+        if sender in allowed:
+            from_self += 1
+        if "/check" in _decode(headers.get("Subject")).lower().replace("／", "/"):
+            subject_match += 1
         if b"\\Flagged" in flags:
             continue  # 已处理过
-        headers = email.message_from_bytes(header_bytes)
         if is_command(headers.get("From"), headers.get("Subject"), allowed) and _is_recent(
             headers.get("Date")
         ):
             commands.append(msg_id)
+    # 诊断计数（不打印邮件内容）：区分邮件没到、发件人不匹配、主题不匹配。
+    print(
+        f"收件箱扫描 {len(ids)} 封：本人发的 {from_self} 封，"
+        f"主题带 /check 的 {subject_match} 封，待处理指令 {len(commands)} 封"
+    )
     return commands
 
 
