@@ -13,6 +13,8 @@
 """
 import argparse
 import json
+import smtplib
+from email.message import EmailMessage
 import os
 import random
 import re
@@ -178,7 +180,7 @@ def fetch_checkin_id(access_token: str, sid: str) -> str | None:
     return None
 
 
-def fetch_points(access_token: str, sid: str) -> None:
+def fetch_points(access_token: str, sid: str):
     """查询积分只作展示，失败不影响签到结果。"""
     try:
         body = _request_json(POINTS_URL, access_token, sid)
@@ -186,8 +188,68 @@ def fetch_points(access_token: str, sid: str) -> None:
         points = data.get("current_points", data.get("real_points"))
         if _normalize_code(body) == 0 and points is not None:
             print(f"当前积分: {points}")
+            return points
     except CheckinError:
         pass
+    return None
+
+
+SMTP_HOSTS = {
+    "qq.com": "smtp.qq.com",
+    "foxmail.com": "smtp.qq.com",
+    "163.com": "smtp.163.com",
+    "126.com": "smtp.126.com",
+    "gmail.com": "smtp.gmail.com",
+    "outlook.com": "smtp.office365.com",
+    "hotmail.com": "smtp.office365.com",
+}
+
+
+def send_email(subject: str, body: str) -> bool:
+    """通过 SMTP 发通知邮件；未配置 MAIL_USERNAME/MAIL_PASSWORD 时跳过。
+
+    MAIL_PASSWORD 是邮箱的 SMTP 授权码（QQ/163 在邮箱设置里生成），不是登录密码。
+    发信失败只打印警告，不影响签到结果。
+    """
+    username = clean_credential(os.environ.get("MAIL_USERNAME"))
+    password = clean_credential(os.environ.get("MAIL_PASSWORD"))
+    if not username or not password:
+        return False
+    mail_to = clean_credential(os.environ.get("MAIL_TO")) or username
+    domain = username.rsplit("@", 1)[-1].lower()
+    host = clean_credential(os.environ.get("MAIL_SMTP_HOST")) or SMTP_HOSTS.get(domain, f"smtp.{domain}")
+    port = int(clean_credential(os.environ.get("MAIL_SMTP_PORT")) or 465)
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = username
+    msg["To"] = mail_to
+    msg.set_content(body)
+    try:
+        with smtplib.SMTP_SSL(host, port, timeout=20) as smtp:
+            smtp.login(username, password)
+            smtp.send_message(msg)
+        print(f"通知邮件已发送到 {mail_to}")
+        return True
+    except Exception as e:  # noqa: BLE001 - 邮件失败不能拖垮签到
+        print(f"警告: 通知邮件发送失败（{type(e).__name__}: {e}），请检查 MAIL_* Secret")
+        return False
+
+
+def notify_result(result: str, newly_signed: bool, points=None) -> None:
+    """按 MAIL_NOTIFY_MODE 发结果邮件：always=每次都发，new=只在真正签到时发。"""
+    mode = (clean_credential(os.environ.get("MAIL_NOTIFY_MODE")) or "always").lower()
+    if mode == "off" or (mode == "new" and not newly_signed):
+        return
+    lines = [
+        "影视飓风 Club 自动签到结果",
+        "",
+        f"结果: {result}",
+        f"时间（北京时间）: {beijing_now()}",
+    ]
+    if points is not None:
+        lines.append(f"当前积分: {points}")
+    lines += ["", "本邮件由 GitHub Actions 自动签到脚本发送。"]
+    send_email(f"【影视飓风 Club】{result}", "\n".join(lines))
 
 
 def _write_summary(text: str) -> None:
@@ -230,7 +292,8 @@ def do_checkin(
     if code == ALREADY_CHECKED_CODE or ALREADY_CHECKED_RE.search(text):
         print("今日已签到，跳过")
         _write_summary("今日已签到")
-        fetch_points(access_token, sid)
+        points = fetch_points(access_token, sid)
+        notify_result("今日已签到，无需重复签到", newly_signed=False, points=points)
         return
 
     _raise_if_auth_error(body)
@@ -247,11 +310,13 @@ def do_checkin(
     if titles:
         for title in titles:
             print(f"签到成功！获得: {title}")
-        _write_summary(f"签到成功，获得: {', '.join(titles)}")
+        result = f"签到成功，获得: {', '.join(titles)}"
     else:
         print("签到成功！")
-        _write_summary("签到成功")
-    fetch_points(access_token, sid)
+        result = "签到成功"
+    _write_summary(result)
+    points = fetch_points(access_token, sid)
+    notify_result(result, newly_signed=True, points=points)
 
 
 def _load_env(env_file: str = "") -> None:
@@ -288,6 +353,7 @@ def main(argv: list[str] | None = None) -> None:
     except CheckinError as e:
         print(f"错误: {e}")
         _write_summary(f"失败：{e}")
+        send_email("【影视飓风 Club】签到失败", f"自动签到失败：{e}\n时间（北京时间）: {beijing_now()}")
         sys.exit(e.exit_code)
 
 
