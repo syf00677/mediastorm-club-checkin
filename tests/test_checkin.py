@@ -186,3 +186,46 @@ def test_main_calls_do_checkin(monkeypatch):
     with patch("checkin.do_checkin") as mock_checkin:
         checkin.main([])
     mock_checkin.assert_called_once_with("tok", "sid", checkin_id=None, check_only=False)
+
+
+def test_send_email_skips_when_not_configured(monkeypatch):
+    monkeypatch.delenv("MAIL_USERNAME", raising=False)
+    monkeypatch.delenv("MAIL_PASSWORD", raising=False)
+    assert checkin.send_email("s", "b") is False
+
+
+def test_send_email_via_qq_smtp(monkeypatch):
+    monkeypatch.setenv("MAIL_USERNAME", "me@qq.com")
+    monkeypatch.setenv("MAIL_PASSWORD", "authcode")
+    monkeypatch.delenv("MAIL_TO", raising=False)
+    monkeypatch.delenv("MAIL_SMTP_HOST", raising=False)
+    monkeypatch.delenv("MAIL_SMTP_PORT", raising=False)
+    sent = {}
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None):
+            sent["host"], sent["port"] = host, port
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def login(self, u, p):
+            sent["login"] = (u, p)
+        def send_message(self, msg):
+            sent["subject"] = msg["Subject"]
+            sent["to"] = msg["To"]
+
+    with patch("checkin.smtplib.SMTP_SSL", FakeSMTP):
+        assert checkin.send_email("签到成功", "正文") is True
+    assert sent["host"] == "smtp.qq.com" and sent["port"] == 465
+    assert sent["to"] == "me@qq.com"
+    assert sent["subject"] == "签到成功"
+
+
+def test_notify_result_mode_new_skips_already(monkeypatch):
+    monkeypatch.setenv("MAIL_NOTIFY_MODE", "new")
+    with patch("checkin.send_email") as mock_send:
+        checkin.notify_result("今日已签到", newly_signed=False)
+        mock_send.assert_not_called()
+        checkin.notify_result("签到成功", newly_signed=True)
+        mock_send.assert_called_once()
