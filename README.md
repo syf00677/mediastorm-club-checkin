@@ -58,6 +58,15 @@ python update_token.py
 
 运行后粘贴抓包的 URL（含 `access_token`）和 `Extra-Data` 行即可，脚本读到这两个值后会自动结束。随后先用新凭证运行一次签到验证，验证通过后才会更新 GitHub Secrets 并写入本地 `.env`；验证失败则不做任何改动。
 
+## 邮件查询今日状态（/check 指令）
+
+配好 `MAIL_USERNAME` / `MAIL_PASSWORD`（邮箱 SMTP/IMAP 授权码）/ `MAIL_TO` 三个 Secret，
+并在邮箱设置里开启 IMAP 服务后（QQ 邮箱：设置 → 账户 → POP3/IMAP/SMTP 服务 → 开启 IMAP），
+用自己的邮箱给自己发一封主题为 `/check 影视飓风` 的邮件。
+`.github/workflows/check-command.yml` 每 10 分钟查一次收件箱（GitHub 定时可能延迟），
+只认本人发的指令：今天已签到就回邮件汇报已签到，未签到则补签后汇报，
+邮件里带当前剩余积分总值。处理过的指令邮件会被打上星标，不会重复执行。
+
 ## 排查
 
 | 日志提示 | 原因 | 处理 |
@@ -79,6 +88,7 @@ echo "SESSION_ID=your_sid" >> .env
 
 python checkin.py          # 真正签到
 python checkin.py --check  # 只验证凭证
+python checkin.py --status # 查今日状态（未签则补签）并邮件汇报积分
 ```
 
 ## 开发
