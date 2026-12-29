@@ -7,6 +7,35 @@ import pytest
 import checkin
 
 
+def mock_response(body, status_code=200):
+    resp = MagicMock()
+    resp.status_code = status_code
+    resp.json.return_value = body
+    resp.text = json.dumps(body)
+    return resp
+
+
+def routed_get(show_body=None, checkin_body=None, points_body=None):
+    """按 URL 路由的 _session.get 替身。"""
+    show_body = show_body if show_body is not None else {
+        "code": 0, "data": {"checkinId": 9999999, "isShow": True}
+    }
+    points_body = points_body if points_body is not None else {
+        "code": 0, "data": {"current_points": 123}
+    }
+    calls = []
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        calls.append((url, params))
+        if "show_checkin_page" in url:
+            return mock_response(show_body)
+        if "user_points" in url:
+            return mock_response(points_body)
+        return mock_response(checkin_body)
+
+    return fake_get, calls
+
+
 def test_build_extra_data_contains_required_fields():
     result = json.loads(checkin.build_extra_data("test_sid"))
     assert result["is_weapp"] == 1
@@ -37,69 +66,93 @@ def test_build_headers_extra_data_is_valid_json():
     assert data["sid"] == "test_sid"
 
 
-def test_do_checkin_success(capsys):
-    mock_resp = MagicMock()
-    mock_resp.json.return_value = {
+@pytest.mark.parametrize("raw,expected", [
+    ("  abc123\n", "abc123"),
+    ('"abc123"', "abc123"),
+    ("'abc123'", "abc123"),
+    ("abc%2B123", "abc+123"),
+    ("", ""),
+    (None, ""),
+])
+def test_clean_credential(raw, expected):
+    assert checkin.clean_credential(raw) == expected
+
+
+def test_do_checkin_success_uses_dynamic_checkin_id(capsys):
+    fake_get, calls = routed_get(checkin_body={
         "code": 0,
-        "data": {
-            "success": True,
-            "list": [{"infos": {"title": "10积分"}}],
-        },
-    }
-    with patch("checkin._session.get", return_value=mock_resp):
+        "data": {"success": True, "list": [{"infos": {"title": "10积分"}}]},
+    })
+    with patch("checkin._session.get", side_effect=fake_get):
         checkin.do_checkin("token123", "sid123")
-        mock_resp.raise_for_status.assert_called_once()
+    checkin_calls = [p for url, p in calls if "checkinV2" in url]
+    assert checkin_calls[0]["checkinId"] == "9999999"
     captured = capsys.readouterr()
     assert "10积分" in captured.out
+    assert "当前积分: 123" in captured.out
 
 
-def test_do_checkin_nonzero_code_exits(capsys):
-    mock_resp = MagicMock()
-    mock_resp.json.return_value = {"code": 1, "msg": "token失效"}
-    with patch("checkin._session.get", return_value=mock_resp):
-        with pytest.raises(SystemExit) as exc_info:
+def test_do_checkin_falls_back_when_activity_fetch_fails(capsys):
+    fake_get, calls = routed_get(
+        show_body={"code": 500, "msg": "服务异常"},
+        checkin_body={"code": 0, "data": {"success": True, "list": []}},
+    )
+    with patch("checkin._session.get", side_effect=fake_get):
+        checkin.do_checkin("token", "sid")
+    checkin_calls = [p for url, p in calls if "checkinV2" in url]
+    assert checkin_calls[0]["checkinId"] == checkin.FALLBACK_CHECKIN_ID
+    assert "签到成功" in capsys.readouterr().out
+
+
+def test_do_checkin_invalid_session_is_credential_error():
+    fake_get, _ = routed_get(show_body={"code": -1, "msg": "invalid session"})
+    with patch("checkin._session.get", side_effect=fake_get):
+        with pytest.raises(checkin.CheckinError) as exc_info:
             checkin.do_checkin("bad_token", "sid")
-        mock_resp.raise_for_status.assert_called_once()
-    assert exc_info.value.code == 1
-    captured = capsys.readouterr()
-    assert "签到失败" in captured.out
+    assert exc_info.value.exit_code == checkin.EXIT_CREDENTIAL
+    assert "凭证已失效" in str(exc_info.value)
+    assert "重新抓包" in str(exc_info.value)
 
 
-def test_do_checkin_success_false_exits():
-    mock_resp = MagicMock()
-    mock_resp.json.return_value = {"code": 0, "data": {"success": False}}
-    with patch("checkin._session.get", return_value=mock_resp):
-        with pytest.raises(SystemExit) as exc_info:
+def test_do_checkin_success_false_raises():
+    fake_get, _ = routed_get(checkin_body={"code": 0, "data": {"success": False}})
+    with patch("checkin._session.get", side_effect=fake_get):
+        with pytest.raises(checkin.CheckinError) as exc_info:
             checkin.do_checkin("token", "sid")
-        mock_resp.raise_for_status.assert_called_once()
-    assert exc_info.value.code == 1
+    assert exc_info.value.exit_code == checkin.EXIT_FAILED
 
 
-def test_do_checkin_success_empty_list(capsys):
-    mock_resp = MagicMock()
-    mock_resp.json.return_value = {"code": 0, "data": {"success": True, "list": []}}
-    with patch("checkin._session.get", return_value=mock_resp):
+def test_do_checkin_already_checked_in_by_code(capsys):
+    fake_get, _ = routed_get(checkin_body={
+        "code": 1000030071, "msg": "无法参与，已达最大参与次数"
+    })
+    with patch("checkin._session.get", side_effect=fake_get):
         checkin.do_checkin("token", "sid")
-    captured = capsys.readouterr()
-    assert "签到成功" in captured.out
+    assert "今日已签到" in capsys.readouterr().out
 
 
-def test_do_checkin_already_checked_in(capsys):
-    mock_resp = MagicMock()
-    mock_resp.json.return_value = {"code": 1000030071, "msg": "无法参与，已达最大参与次数"}
-    with patch("checkin._session.get", return_value=mock_resp):
+def test_do_checkin_already_checked_in_by_msg(capsys):
+    fake_get, _ = routed_get(checkin_body={
+        "code": 0, "msg": "今日已签到", "data": {"success": False, "desc": "已达最大参与次数"}
+    })
+    with patch("checkin._session.get", side_effect=fake_get):
         checkin.do_checkin("token", "sid")
-    captured = capsys.readouterr()
-    assert "今日已签到" in captured.out
+    assert "今日已签到" in capsys.readouterr().out
 
 
-def test_do_checkin_null_data_exits():
-    mock_resp = MagicMock()
-    mock_resp.json.return_value = {"code": 0, "data": None}
-    with patch("checkin._session.get", return_value=mock_resp):
-        with pytest.raises(SystemExit) as exc_info:
+def test_do_checkin_null_data_raises():
+    fake_get, _ = routed_get(checkin_body={"code": 0, "data": None})
+    with patch("checkin._session.get", side_effect=fake_get):
+        with pytest.raises(checkin.CheckinError):
             checkin.do_checkin("token", "sid")
-    assert exc_info.value.code == 1
+
+
+def test_do_checkin_check_only_does_not_checkin(capsys):
+    fake_get, calls = routed_get(checkin_body={"code": 0, "data": {"success": True}})
+    with patch("checkin._session.get", side_effect=fake_get):
+        checkin.do_checkin("token", "sid", check_only=True)
+    assert not any("checkinV2" in url for url, _ in calls)
+    assert "凭证有效" in capsys.readouterr().out
 
 
 def test_load_env_strips_inline_comments(tmp_path, monkeypatch):
@@ -114,21 +167,22 @@ def test_main_missing_access_token_exits(monkeypatch):
     monkeypatch.delenv("ACCESS_TOKEN", raising=False)
     monkeypatch.setenv("SESSION_ID", "sid")
     with pytest.raises(SystemExit) as exc_info:
-        checkin.main()
-    assert exc_info.value.code == 1
+        checkin.main([])
+    assert exc_info.value.code == checkin.EXIT_CREDENTIAL
 
 
 def test_main_missing_session_id_exits(monkeypatch):
     monkeypatch.setenv("ACCESS_TOKEN", "tok")
     monkeypatch.delenv("SESSION_ID", raising=False)
     with pytest.raises(SystemExit) as exc_info:
-        checkin.main()
-    assert exc_info.value.code == 1
+        checkin.main([])
+    assert exc_info.value.code == checkin.EXIT_CREDENTIAL
 
 
 def test_main_calls_do_checkin(monkeypatch):
-    monkeypatch.setenv("ACCESS_TOKEN", "tok")
+    monkeypatch.setenv("ACCESS_TOKEN", " tok ")
     monkeypatch.setenv("SESSION_ID", "sid")
+    monkeypatch.delenv("CHECKIN_ID", raising=False)
     with patch("checkin.do_checkin") as mock_checkin:
-        checkin.main()
-    mock_checkin.assert_called_once_with("tok", "sid")
+        checkin.main([])
+    mock_checkin.assert_called_once_with("tok", "sid", checkin_id=None, check_only=False)
