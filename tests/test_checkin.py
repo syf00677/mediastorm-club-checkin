@@ -57,7 +57,7 @@ def test_build_headers_contains_required_keys():
     assert headers["xweb_xhr"] == "1"
     assert headers["Content-Type"] == "application/json"
     assert "Extra-Data" in headers
-    assert headers["Referer"] == "https://servicewechat.com/wx92782ef90ebc836d/17/page-frame.html"
+    assert headers["Referer"] == "https://servicewechat.com/wx92782ef90ebc836d/18/page-frame.html"
 
 
 def test_build_headers_extra_data_is_valid_json():
