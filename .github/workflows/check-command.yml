@@ -1,0 +1,33 @@
+name: Check Command
+
+on:
+  schedule:
+    # 每 10 分钟查一次收件箱有没有「/check 影视飓风」指令邮件（GitHub 定时可能延迟）
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: check-command
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: pip install .
+      - name: Poll /check command mail
+        run: python command_poll.py
+        env:
+          ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
+          SESSION_ID: ${{ secrets.SESSION_ID }}
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
