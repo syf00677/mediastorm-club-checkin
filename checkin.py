@@ -247,7 +247,9 @@ def notify_result(result: str, newly_signed: bool, points=None) -> None:
         f"时间（北京时间）: {beijing_now()}",
     ]
     if points is not None:
-        lines.append(f"当前积分: {points}")
+        lines.append(f"当前剩余积分总值: {points}")
+    else:
+        lines.append("当前剩余积分总值: 未获取到（积分接口暂时无返回）")
     lines += ["", "本邮件由 GitHub Actions 自动签到脚本发送。"]
     send_email(f"【影视飓风 Club】{result}", "\n".join(lines))
 
