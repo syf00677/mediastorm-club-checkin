@@ -96,7 +96,7 @@ def build_extra_data(sid: str) -> str:
         {
             "is_weapp": 1,
             "sid": sid,
-            "version": "2.226.7.101",
+            "version": "2.251.7.101",
             "client": "weapp",
             "clientType": "weapp-miniprogram",
             "bizEnv": "wsc",
@@ -112,7 +112,7 @@ def build_headers(sid: str) -> dict:
         "User-Agent": USER_AGENT,
         "xweb_xhr": "1",
         "Content-Type": "application/json",
-        "Referer": f"https://servicewechat.com/{APP_ID}/17/page-frame.html",
+        "Referer": f"https://servicewechat.com/{APP_ID}/18/page-frame.html",
         "Extra-Data": build_extra_data(sid),
     }
 
