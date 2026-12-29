@@ -62,7 +62,8 @@ def is_command(from_header: str | None, subject: str | None, allowed: set[str]) 
     if text.startswith("【影视飓风 Club】"):
         return False
     lowered = text.lower().replace("／", "/")
-    return "/check" in lowered
+    # 必须带「影视飓风/飓风」，避免和 /check 小黑盒 等其他指令互相误触发。
+    return "/check" in lowered and ("飓风" in text or "checkin" in lowered)
 
 
 def _is_recent(date_header: str | None) -> bool:
