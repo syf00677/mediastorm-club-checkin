@@ -11,7 +11,7 @@ if errorlevel 1 (
 exit /b %errorlevel%
 #SM244
 $ErrorActionPreference = 'Stop'
-$zipHash = '1dd279cf8f4218ccee76cf4867a202ed1138bb0c0994b3883e7f20549b793e2b'
+$zipHash = 'b79462218d5a7cecd1c20886e8fecdacf06be78e696eb3fb96cd821ace45a34f'
 $here = Split-Path -Parent $env:SM_SELF
 $runtimePage = 'https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe'
 
