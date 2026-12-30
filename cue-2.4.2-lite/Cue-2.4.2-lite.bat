@@ -13,7 +13,7 @@ if errorlevel 1 (
 exit /b %errorlevel%
 #PSSTART
 $ErrorActionPreference = 'Stop'
-$zipHash = '0a1a4c3ca625961895cbc12634a0d7dedb6b3663d3ec9489b617bc6480391070'
+$zipHash = 'b49803c3e7e1e3b5e2c938147fb28d03175b2de78fa35406fc8413b18e810d1c'
 $runtimeUrl = 'https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe'
 $here = Split-Path -Parent $env:CUE_BAT
 function Test-DesktopRuntime8 {
